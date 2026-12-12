@@ -1,0 +1,16 @@
+spring:
+  application:
+    name: nook
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/nook}
+    username: ${DB_USERNAME:postgres}
+    password: ${DB_PASSWORD:1234}
+  jpa:
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+
+server:
+  port: ${PORT:8080}
+
+# O banco é gerenciado diretamente no PostgreSQL; o Hibernate apenas valida o esquema.
