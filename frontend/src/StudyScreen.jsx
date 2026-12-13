@@ -3,9 +3,10 @@ import {
   ArrowLeft, ArrowRight, Bold, Bookmark, Calendar, Check, ChevronLeft, ChevronRight, ClipboardList, Code, Folder,
   BookOpen, ChevronDown, CirclePlay, ExternalLink, FileText, Gamepad2, Highlighter, Image, Italic, Layers3, Lightbulb, Link, List, ListOrdered, Pencil, Plus, RotateCcw, Save, Search, Strikethrough, Trash2, Underline, X,
 } from 'lucide-react';
-import { flashcards, mathQuizzes, questions, topics } from './study';
+
 import { readPreference, savePreference } from './preferences';
-import { dateKey, monday, getActivities, setActivities } from './schedule';
+import { api } from './api';
+import { dateKey, monday } from './schedule';
 
 const routes = {
   'Início': '#inicio', 'Calendário': '#calendario', 'Anotações': '#anotacoes',
@@ -13,7 +14,7 @@ const routes = {
 };
 
 export function studyRoute(label) {
-  return routes[label] ?? (Object.hasOwn(topics, label) ? `#anotacoes/${encodeURIComponent(label)}` : null);
+  return routes[label] ?? null;
 }
 
 export function readStudyRoute() {
@@ -27,59 +28,13 @@ export function readStudyRoute() {
   }
 }
 
-const cardTopics = ['Machine Learning', 'Machine Learning', 'Machine Learning', 'Ecologia', 'Astronomia', 'Redes', 'Biologia', 'Ecologia', 'IA Generativa', 'Astronomia', 'Inglês', 'Inglês'];
-const notesSeed = [
-  {
-    id: 'Machine Learning', title: 'Machine Learning', date: 'Hoje, 17:42',
-    html: '<h2>Overfitting e Underfitting</h2><ul><li><strong>Overfitting:</strong> o modelo aprende demais os dados de treino e perde a capacidade de generalização.</li><li><strong>Underfitting:</strong> o modelo é simples demais e não aprende o padrão dos dados.</li></ul><blockquote><strong>Dica</strong><br>Use validação cruzada e regularização para encontrar um bom equilíbrio.</blockquote>',
-  },
-  { id: 'Redes', title: 'Redes de Computadores', date: 'Ontem, 20:15', html: `<p>${topics.Redes}</p>` },
-  { id: 'Banco de Dados', title: 'Banco de Dados', date: '02 de dez', html: '<p>Uma chave primária identifica cada registro de uma tabela.</p>' },
-  { id: 'IA Generativa', title: 'IA Generativa', date: '01 de dez', html: '<p>Modelos generativos aprendem padrões para produzir novos conteúdos.</p>' },
-  ...['Inglês', 'Ecologia', 'Astronomia', 'Biologia'].map((topic) => ({ id: topic, title: topic, date: '01 de dez', html: `<p>${topics[topic]}</p>` })),
-];
-
-export function readNotes() {
-  return readPreference('notes', notesSeed);
-}
+export function readNotes() { return []; }
 
 const weekdays = ['Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado', 'Domingo'];
 const weekRangeFormat = new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'long' });
 const activityDayFormat = new Intl.DateTimeFormat('pt-BR', { weekday: 'short', day: 'numeric', month: 'short' });
 const weekDateFormat = new Intl.DateTimeFormat('pt-BR', { day: 'numeric', month: 'short' });
-const subjectByTopic = {
-  'Machine Learning': 'Informática', 'IA Generativa': 'Informática', Inglês: 'Inglês', Redes: 'Informática', Ecologia: 'Biologia',
-  Biologia: 'Biologia', Astronomia: 'Ciências',
-};
-const flashcardSubjects = { 'IA Generativa': 'IA', Inglês: 'Inglês', 'Machine Learning': 'Machine Learning', Ecologia: 'Ecologia', Astronomia: 'Astronomia', Redes: 'Redes', Biologia: 'Biologia' };
-const seedDecks = Object.entries(flashcardSubjects).map(([title, subject]) => ({
-  id: title, title, subject,
-  items: flashcards.filter((_, index) => cardTopics[index] === title),
-}));
-const seedQuizzes = [...mathQuizzes, ...Object.keys(subjectByTopic).map((title) => ({
-  id: title, title, subject: subjectByTopic[title],
-  items: questions.filter(([topic]) => topic === title),
-}))];
-
-function catalogKey(isCards) {
-  return isCards ? 'customDecks' : 'customQuizzes';
-}
-
-function hiddenCatalogKey(isCards) {
-  return isCards ? 'hiddenDecks' : 'hiddenQuizzes';
-}
-
-function mergeCatalog(isCards, custom, hidden = []) {
-  const entries = new Map((isCards ? seedDecks : seedQuizzes)
-    .filter((entry) => !hidden.includes(entry.id))
-    .map((entry) => [entry.id, entry]));
-  for (const entry of custom) entries.set(entry.id, entry);
-  return [...entries.values()];
-}
-
-export function readCatalog(isCards) {
-  return mergeCatalog(isCards, readPreference(catalogKey(isCards), []), readPreference(hiddenCatalogKey(isCards), []));
-}
+export function readCatalog() { return []; }
 
 function dailyEntry(isCards, catalog) {
   const kind = isCards ? 'flashcards' : 'quizzes';
@@ -285,8 +240,13 @@ function StudyItemDialog({ entry, isCards, onSave, onClose }) {
   </dialog>;
 }
 
+function activityFromApi(row) {
+  return { id: row.id, title: row.titulo, shortTitle: row.tituloCurto, date: row.data, minutes: row.minutos,
+    subject: row.materia, materiaId: row.materiaId, tone: row.cor, done: row.concluida };
+}
+
 function WeeklySchedule({ startWithNewActivity }) {
-  const [activities, update] = useState(getActivities);
+  const [activities, update] = useState([]);
   const [start, setStart] = useState(() => monday(new Date()));
   const [editing, setEditing] = useState(null);
   const [showAll, setShowAll] = useState(false);
@@ -296,6 +256,11 @@ function WeeklySchedule({ startWithNewActivity }) {
   const weekDates = weekdays.map((_, index) => dateKey(new Date(start.getFullYear(), start.getMonth(), start.getDate() + index)));
   const end = new Date(start.getFullYear(), start.getMonth(), start.getDate() + 6);
 
+  useEffect(() => {
+    api.listar('atividades').then(rows => update(rows.map(activityFromApi)))
+      .catch(() => window.alert('Não foi possível carregar as atividades do banco.'));
+  }, []);
+
   const listed = activities.filter((item) => showAll || weekDates.includes(item.date))
     .sort((first, second) => first.date.localeCompare(second.date));
 
@@ -303,9 +268,11 @@ function WeeklySchedule({ startWithNewActivity }) {
     if (startWithNewActivity && !dialog.current.open) dialog.current.showModal();
   }, [startWithNewActivity]);
 
-  function save(next) { update(next); setActivities(next); }
-  function toggle(id, done) {
-    save(activities.map((entry) => entry.id === id ? { ...entry, done } : entry));
+  async function toggle(id, done) {
+    try {
+      const row = await api.concluir(id, done);
+      update(previous => previous.map(item => item.id === id ? activityFromApi(row) : item));
+    } catch { window.alert('Não foi possível atualizar a atividade.'); }
   }
   function open(activity, date = null) {
     setEditing(activity);
@@ -313,19 +280,30 @@ function WeeklySchedule({ startWithNewActivity }) {
     dialog.current.showModal();
   }
   function moveWeek(days) { setStart((previous) => { const next = new Date(previous); next.setDate(next.getDate() + days); return next; }); }
-  function submit(event) {
+  async function submit(event) {
     event.preventDefault();
     const values = new FormData(event.currentTarget);
     const title = values.get('title').trim();
     const date = editing?.date ?? activityDate ?? (weekDates.includes(today) ? today : weekDates[0]);
-    const item = { ...editing, id: editing?.id ?? crypto.randomUUID(), title, date,
+    const item = { ...editing, title, date,
       done: editing?.done ?? false,
-      tone: editing ? values.get('tone') : 'mint',
+      tone: values.get('tone'),
       subject: values.get('subject').trim(),
       shortTitle: title === editing?.title ? editing.shortTitle : undefined };
     if (!item.title) return;
-    save(editing ? activities.map((activity) => activity.id === item.id ? item : activity) : [...activities, item]);
-    dialog.current.close();
+    const payload = { titulo: item.title, tituloCurto: item.shortTitle ?? null, data: item.date, minutos: item.minutes ?? null,
+      materiaNome: item.subject || null, materiaId: item.materiaId ?? null, cor: item.tone, concluida: item.done };
+    try {
+      const saved = editing ? await api.atualizar('atividades', editing.id, payload) : await api.criar('atividades', payload);
+      const mapped = activityFromApi(saved);
+      update(previous => editing ? previous.map(activity => activity.id === mapped.id ? mapped : activity) : [...previous, mapped]);
+      dialog.current.close();
+    } catch { window.alert('Não foi possível salvar a atividade no banco. Confira os campos e tente novamente.'); }
+  }
+
+  async function deleteActivity(id) {
+    try { await api.excluir('atividades', id); update(previous => previous.filter(item => item.id !== id)); }
+    catch { window.alert('Não foi possível excluir a atividade.'); }
   }
 
   return <>
@@ -358,7 +336,7 @@ function WeeklySchedule({ startWithNewActivity }) {
             </label>
             <div className="schedule-item-actions">
               <button type="button" onClick={() => open(item)} aria-label={`Editar ${item.title}`}>Editar</button>
-              <button type="button" onClick={() => save(activities.filter((entry) => entry.id !== item.id))} aria-label={`Excluir ${item.title}`}><Trash2 /></button>
+              <button type="button" onClick={() => deleteActivity(item.id)} aria-label={`Excluir ${item.title}`}><Trash2 /></button>
             </div>
           </li>)}</ul>
         </article>;
@@ -388,14 +366,14 @@ function WeeklySchedule({ startWithNewActivity }) {
         <h2 id="activity-title">{editing ? 'Editar atividade' : 'Nova atividade'}</h2>
         <label>Atividade<input name="title" defaultValue={editing?.title ?? ''} required maxLength={120} /></label>
         <label>Matéria<input name="subject" defaultValue={editing?.subject ?? ''} maxLength={40} /></label>
-        {editing ? <label>
+        <label>
           <span id="activity-color-label">Cor</span>
-          <select name="tone" aria-labelledby="activity-color-label" defaultValue={editing.tone ?? 'mint'}>
+          <select name="tone" aria-labelledby="activity-color-label" defaultValue={editing?.tone ?? 'mint'}>
             <option value="mint">Verde</option>
             <option value="cream">Laranja</option>
             <option value="pink">Vermelho</option>
           </select>
-        </label> : null}
+        </label>
         <div><button type="button" className="neutral-button" onClick={() => dialog.current.close()}>Cancelar</button><button className="mint-button">Salvar</button></div>
       </form>
     </dialog>
@@ -457,7 +435,7 @@ function SessionResults({ title, score, total, rows, onRestart, isCards = false,
       <header><h2 id="explanation-title">Explicação</h2><form method="dialog"><button type="submit" aria-label="Fechar"><X aria-hidden="true" /></button></form></header>
       <span className="study-tag">{row.topic}</span>
       <h3>{row.prompt}</h3>
-      <p>{topics[row.topic] ?? `Para esta pergunta, a resposta é: ${row.expected}.`}</p>
+      <p>{`A resposta correta é: ${row.expected}.`}</p>
     </dialog> : null}
   </section>;
 }
@@ -668,7 +646,7 @@ function NoteEditor({ note, onUpdate }) {
 }
 
 function Notes({ initialNote }) {
-  const [notes, setNotes] = useState(readNotes);
+  const [notes, setNotes] = useState([]);
   const [selected, setSelected] = useState(initialNote ?? notes[0]?.id);
   const [search, setSearch] = useState('');
   const [activeTab, setActiveTab] = useState('notes');
@@ -677,6 +655,29 @@ function Notes({ initialNote }) {
   const [selectedReviewTopic, setSelectedReviewTopic] = useState(initialNote);
   const [editingObservation, setEditingObservation] = useState(null);
   const [confirming, setConfirming] = useState(null);
+  useEffect(() => {
+    let active = true;
+    (async () => {
+      let stored = await api.listar('anotacoes');
+      const local = readNotes();
+      for (const note of local) {
+        const matching = stored.find(item => item.titulo.toLocaleLowerCase('pt-BR') === note.title.toLocaleLowerCase('pt-BR'));
+        if (!matching) {
+          await api.criar('anotacoes', { titulo: note.title || 'Sem título', conteudo: note.html || '', salvo: Boolean(note.saved), materiaId: null });
+        } else if (matching.conteudo !== (note.html || '') || matching.salvo !== Boolean(note.saved)) {
+          await api.atualizar('anotacoes', matching.id, { titulo: note.title || 'Sem título', conteudo: note.html || '', salvo: Boolean(note.saved), materiaId: matching.materiaId });
+        }
+      }
+      stored = await api.listar('anotacoes');
+      if (active) {
+        const converted = stored.map(item => ({ id: item.id, title: item.titulo, html: item.conteudo, saved: item.salvo,
+          materiaId: item.materiaId, date: new Intl.DateTimeFormat('pt-BR', { day: '2-digit', month: 'short' }).format(new Date(item.criadoEm)) }));
+        setNotes(converted);
+        if (initialNote) setSelected(converted.find(item => item.title === initialNote || item.id === initialNote)?.id ?? converted[0]?.id);
+      }
+    })().catch(() => {});
+    return () => { active = false; };
+  }, []);
   const current = notes.find((note) => note.id === selected) ?? notes[0];
   const visible = notes.filter((note) => note.title.toLocaleLowerCase('pt-BR').includes(search.trim().toLocaleLowerCase('pt-BR')));
   const reviewTopics = [...new Set(reviewObservations.map((item) => item.topic))]
@@ -687,18 +688,21 @@ function Notes({ initialNote }) {
 
   function save(next) {
     setNotes(next);
-    savePreference('notes', next);
+    const changed = next.find(item => !notes.some(old => old.id === item.id) || JSON.stringify(item) !== JSON.stringify(notes.find(old => old.id === item.id)));
+    if (changed) api.atualizar('anotacoes', changed.id, { titulo: changed.title || 'Sem título', conteudo: changed.html || '', salvo: Boolean(changed.saved), materiaId: changed.materiaId ?? null }).catch(() => {});
   }
 
-  function createNote() {
-    const id = crypto.randomUUID();
-    save([{ id, title: 'Nova anotação', date: 'Hoje', html: '' }, ...notes]);
+  async function createNote() {
+    const row = await api.criar('anotacoes', { titulo: 'Nova anotação', conteudo: '', salvo: false, materiaId: null });
+    const created = { id: row.id, title: row.titulo, date: 'Hoje', html: '', saved: false, materiaId: null };
+    setNotes(previous => [created, ...previous]);
     setSearch('');
-    setSelected(id);
+    setSelected(row.id);
     requestAnimationFrame(() => document.querySelector('.note-title input')?.select());
   }
 
-  function deleteNote(note) {
+  async function deleteNote(note) {
+    await api.excluir('anotacoes', note.id);
     const next = notes.filter((item) => item.id !== note.id);
     save(next);
     if (selected === note.id) setSelected(next[0]?.id);
@@ -801,23 +805,31 @@ function ScreenHeader({ title, description, children, onBack, backLabel = "Volta
 }
 
 function StudyCatalog({ isCards, initialId }) {
-  const storageKey = catalogKey(isCards);
-  const hiddenKey = hiddenCatalogKey(isCards);
-  const [custom, setCustom] = useState(() => readPreference(storageKey, []));
-  const [hidden, setHidden] = useState(() => readPreference(hiddenKey, []));
-  const catalog = mergeCatalog(isCards, custom, hidden);
+  
+  const custom = [];
+  const hidden = [];
+  const [servidor, setServidor] = useState([]);
+  const catalog = servidor;
+  useEffect(() => {
+    let active = true;
+    api.listar(isCards ? 'baralhos' : 'questionarios').then(rows => {
+      if (active) {
+        const mapped = rows.map(row => ({ id: row.id, title: row.titulo, subject: row.materiaNome, materiaId: row.materiaId, remoto: true,
+          items: isCards ? row.itens.map(item => [item.pergunta, item.resposta]) : row.itens.map(item => [row.titulo, item.pergunta, item.alternativas.map(a => a.rotulo), item.alternativas.findIndex(a => a.correta)]) }));
+        setServidor(mapped);
+        if (initialId) {
+          const entry = mapped.find(item => String(item.id) === String(initialId));
+          if (entry) { setSelected(entry); recordReview(entry); }
+        }
+      }
+    }).catch(() => {});
+    return () => { active = false; };
+  }, [isCards]);
   const [selected, setSelected] = useState(() => catalog.find((entry) => entry.id === initialId) ?? null);
   const [dialog, setDialog] = useState(null);
   const [confirming, setConfirming] = useState(null);
   const [reviewVersion, setReviewVersion] = useState(0);
   const daily = dailyEntry(isCards, catalog);
-
-  useEffect(() => {
-    if (initialId) {
-      const entry = readCatalog(isCards).find((item) => item.id === initialId);
-      if (entry) recordReview(entry);
-    }
-  }, [initialId, isCards]);
 
   function select(entry) {
     setSelected(entry);
@@ -825,34 +837,49 @@ function StudyCatalog({ isCards, initialId }) {
   }
 
   function recordReview(entry) {
-    if (entry.id.startsWith('daily-')) return;
+    if (String(entry.id).startsWith('daily-')) return;
     const hash = `${isCards ? '#flashcards' : '#quiz'}/${encodeURIComponent(entry.id)}`;
     const recent = readPreference('recentStudy', []);
     savePreference('recentStudy', [{ title: entry.title, hash, reviewedAt: Date.now() }, ...recent.filter((item) => item.hash !== hash)].slice(0, 8));
   }
 
-  function save(entry) {
-    const next = custom.some((item) => item.id === entry.id)
-      ? custom.map((item) => item.id === entry.id ? entry : item)
-      : [...custom, entry];
-    setCustom(next);
-    savePreference(storageKey, next);
+  async function save(entry) {
+    if (dialog.entry?.remoto) {
+      const original = dialog.entry;
+      const dados = { titulo: entry.title, materiaNome: entry.subject, materiaId: original.materiaId,
+        itens: isCards ? entry.items.map(([pergunta, resposta]) => ({ pergunta, resposta })) : entry.items.map(([, pergunta, alternativas, correta]) => ({ pergunta, explicacao: '', alternativas: alternativas.map((rotulo, i) => ({ rotulo, correta: i === correta })) })) };
+      try {
+        await api.atualizar(isCards ? 'baralhos' : 'questionarios', entry.id, dados);
+        const updated = { ...entry, remoto: true, materiaId: original.materiaId };
+        setServidor(previous => previous.map(item => item.id === entry.id ? updated : item));
+        if (selected) setSelected(updated);
+      } catch { window.alert('Não foi possível atualizar o conteúdo no banco.'); }
+      return;
+    }
+    const dados = { titulo: entry.title, materiaNome: entry.subject || 'Geral', materiaId: entry.materiaId ?? null,
+      itens: isCards ? entry.items.map(([pergunta, resposta]) => ({ pergunta, resposta })) : entry.items.map(([, pergunta, choices, correta]) => ({ pergunta, explicacao: '', alternativas: choices.map((rotulo, i) => ({ rotulo, correta: i === correta })) })) };
+    const requisicao = entry.remoto ? api.atualizar(isCards ? 'baralhos' : 'questionarios', entry.id, dados) : api.criar(isCards ? 'baralhos' : 'questionarios', dados);
+    requisicao.then(row => {
+      const atualizado = { id: row.id, title: row.titulo, subject: row.materiaNome, materiaId: row.materiaId, remoto: true,
+        items: isCards ? row.itens.map(item => [item.pergunta, item.resposta]) : row.itens.map(item => [row.titulo, item.pergunta, item.alternativas.map(a => a.rotulo), item.alternativas.findIndex(a => a.correta)]) };
+      setServidor(previous => entry.remoto ? previous.map(item => item.id === entry.id ? atualizado : item) : [...previous, atualizado]);
+      if (dialog.entry && selected) select(atualizado);
+      if (selected) setReviewVersion(version => version + 1);
+    }).catch(() => window.alert('Não foi possível salvar no banco.'));
     if (dialog.entry && selected) select(entry);
     if (selected) setReviewVersion((version) => version + 1);
   }
 
-  function remove(entry) {
-    const nextCustom = custom.filter((item) => item.id !== entry.id);
-    setCustom(nextCustom);
-    savePreference(storageKey, nextCustom);
-    const seed = (isCards ? seedDecks : seedQuizzes).some((item) => item.id === entry.id);
-    if (seed) {
-      const nextHidden = [...new Set([...hidden, entry.id])];
-      setHidden(nextHidden);
-      savePreference(hiddenKey, nextHidden);
+  async function remove(entry) {
+    if (entry.remoto) {
+      try {
+        await api.excluir(isCards ? 'baralhos' : 'questionarios', entry.id);
+        setServidor(previous => previous.filter(item => item.id !== entry.id));
+        if (selected?.id === entry.id) setSelected(null);
+      } catch { window.alert('Não foi possível excluir o conteúdo do banco.'); }
+      return;
     }
-    const hash = `${isCards ? '#flashcards' : '#quiz'}/${encodeURIComponent(entry.id)}`;
-    savePreference('recentStudy', readPreference('recentStudy', []).filter((item) => item.hash !== hash));
+    setServidor(previous => previous.filter(item => item.id !== entry.id));
     if (selected?.id === entry.id) setSelected(null);
   }
 

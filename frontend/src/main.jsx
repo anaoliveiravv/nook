@@ -6,10 +6,10 @@ import {
   Sparkles, Sprout, X,
 } from 'lucide-react';
 import '@fontsource-variable/nunito';
-import { questions, topics } from './study';
 import { readPreference, savePreference } from './preferences';
-import { StudyScreen, studyRoute, readStudyRoute, readCatalog, readNotes } from './StudyScreen';
-import { dateKey, getActivities, monday, setActivities } from './schedule';
+import { api } from './api';
+import { StudyScreen, studyRoute, readStudyRoute } from './StudyScreen';
+import { dateKey, monday } from './schedule';
 import './styles.css';
 import './study-screen.css';
 import './reference-layout.css';
@@ -38,7 +38,6 @@ function OrbitIcon(props) {
 function BambiFace({ label = '' }) {
   return <span className="bambi-face"><img src="/bambi-avatar.png" alt={label} /></span>;
 }
-const recent = [['Machine Learning', Laptop], ['Inglês', Sprout], ['Astronomia', OrbitIcon]];
 
 function Sidebar({ onNavigate, activePage }) {
   return <aside className="sidebar">
@@ -117,13 +116,16 @@ function StudyPlan({ activities: schedule, onToggle, onAddActivity }) {
 }
 
 function QuickLinks({ onNavigate }) {
-  const noteCount = readNotes().length;
-  const deckCount = readCatalog(true).length;
-  const quizCount = readCatalog(false).length;
+  const [counts, setCounts] = useState({ notes: 0, decks: 0, quizzes: 0 });
+  useEffect(() => {
+    Promise.all([api.listar('anotacoes'), api.listar('baralhos'), api.listar('questionarios')])
+      .then(([notes, decks, quizzes]) => setCounts({ notes: notes.length, decks: decks.length, quizzes: quizzes.length }))
+      .catch(() => setCounts({ notes: 0, decks: 0, quizzes: 0 }));
+  }, []);
   const links = [
-    ['Anotações', Notebook, `${noteCount} anotações`, 'cream'],
-    ['Flashcards', Layers3, `${deckCount} flashcards`, 'pink'],
-    ['Quizzes', Gamepad2, `${quizCount} quizzes`, 'mint'],
+    ['Anotações', Notebook, `${counts.notes} anotações`, 'cream'],
+    ['Flashcards', Layers3, `${counts.decks} baralhos`, 'pink'],
+    ['Quizzes', Gamepad2, `${counts.quizzes} quizzes`, 'mint'],
   ];
   return <nav className="quick-links" aria-label="Acesso rápido">
     {links.map(([title, Icon, description, color]) =>
@@ -138,18 +140,34 @@ function QuickLinks({ onNavigate }) {
   </nav>;
 }
 
-function recentEntries() {
-  const studied = readPreference('recentStudy', []);
-  if (studied.length) return studied.map(({ title, hash, reviewedAt }) => [title, FileText, hash, reviewedAt]);
-  return recent.map(([title, Icon]) => [title, Icon, title]);
+function useStudyCatalogs() {
+  const [catalog, setCatalog] = useState({ notes: [], decks: [], quizzes: [] });
+  useEffect(() => {
+    Promise.all([api.listar('anotacoes'), api.listar('baralhos'), api.listar('questionarios')])
+      .then(([notes, decks, quizzes]) => setCatalog({ notes, decks, quizzes }))
+      .catch(() => setCatalog({ notes: [], decks: [], quizzes: [] }));
+  }, []);
+  return catalog;
 }
 
-function recentStudyOptions(title) {
+function recentEntries(catalog) {
+  return readPreference('recentStudy', []).flatMap(({ hash }) => {
+    const [path, rawId] = (hash ?? '').split('/');
+    const id = decodeURIComponent(rawId ?? '');
+    const [rows, Icon] = path === '#anotacoes' ? [catalog.notes, Notebook]
+      : path === '#flashcards' ? [catalog.decks, Layers3]
+        : path === '#quiz' ? [catalog.quizzes, Gamepad2] : [[], FileText];
+    const row = rows.find(item => String(item.id) === id);
+    return row ? [[row.titulo, Icon, hash]] : [];
+  });
+}
+
+function recentStudyOptions(title, catalog) {
   const key = (value = '') => value.trim().toLocaleLowerCase('pt-BR');
-  const matches = (entry) => key(entry.title) === key(title) || key(entry.id) === key(title);
-  const note = readNotes().find(matches);
-  const deck = readCatalog(true).find(matches);
-  const quiz = readCatalog(false).find(matches);
+  const matches = (entry) => key(entry.titulo) === key(title) || key(entry.id) === key(title);
+  const note = catalog.notes.find(matches);
+  const deck = catalog.decks.find(matches);
+  const quiz = catalog.quizzes.find(matches);
   return [
     note && { title: 'Anotações', icon: Notebook, destination: `#anotacoes/${encodeURIComponent(note.id)}` },
     deck && { title: 'Flashcards', icon: Layers3, destination: `#flashcards/${encodeURIComponent(deck.id)}` },
@@ -158,9 +176,10 @@ function recentStudyOptions(title) {
 }
 
 function RecentReviews({ onNavigate }) {
+  const catalog = useStudyCatalogs();
   const [active, setActive] = useState(null);
   const picker = useRef(null);
-  const reviewChoices = active ? recentStudyOptions(active.title) : [];
+  const reviewChoices = active ? recentStudyOptions(active.title, catalog) : [];
   useEffect(() => {
     if (active) picker.current?.showModal();
   }, [active]);
@@ -172,7 +191,7 @@ function RecentReviews({ onNavigate }) {
       <button type="button" onClick={() => onNavigate('Conteúdos recentes')}>Ver todos <ArrowRight aria-hidden="true" /></button>
     </header>
     <div className="recent-topics">
-      {recentEntries().slice(0, 3).map(([title, Icon, destination]) =>
+      {recentEntries(catalog).slice(0, 3).map(([title, Icon, destination]) =>
         <button type="button" key={destination} onClick={() => setActive({ title, destination })}>
           <Icon aria-hidden="true" /><span>{title}</span>
         </button>)}
@@ -194,48 +213,51 @@ function RecentReviews({ onNavigate }) {
   </section>;
 }
 
-function assistantReply(message, attachment) {
-  const prompt = message.toLocaleLowerCase('pt-BR');
-  const topic = Object.keys(topics).find((name) => prompt.normalize('NFD').replace(/\p{Diacritic}/gu, '').includes(name.toLocaleLowerCase('pt-BR').normalize('NFD').replace(/\p{Diacritic}/gu, '')));
-  const attachmentMessage = attachment ? `Recebi o nome de “${attachment}” nesta simulação. ` : '';
-
-  if (!topic) {
-    return `${attachmentMessage}Qual assunto você quer estudar? Posso usar exemplos de IA Generativa, Astronomia, Inglês, Machine Learning, Ecologia, Redes ou Biologia.`;
-  }
-  if (prompt.includes('flashcard')) {
-    return `${attachmentMessage}Flashcard de ${topic}\nFrente: qual é o conceito principal?\nVerso: ${topics[topic]}`;
-  }
-  if (prompt.includes('quiz')) {
-    const [, question, choices] = questions.find(([subject]) => subject === topic);
-    return `${attachmentMessage}Quiz de ${topic}\n${question}\n${choices.map((choice, index) => `${index + 1}. ${choice}`).join('\n')}`;
-  }
-  return attachmentMessage + topics[topic];
-}
-
 function Assistant({ hidden, floating, onClose }) {
   const [draft, setDraft] = useState('');
   const [attachment, setAttachment] = useState(null);
-  const [messages, setMessages] = useState([]);
+  const [messages, setMessages] = useState(() => { try { return JSON.parse(sessionStorage.getItem('nook-conversa') || '[]'); } catch { return []; } });
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState('');
+  useEffect(() => { sessionStorage.setItem('nook-conversa', JSON.stringify(messages)); }, [messages]);
   const [menuOpen, setMenuOpen] = useState(false);
   const input = useRef(null);
   const fileInput = useRef(null);
   const conversation = useRef(null);
 
-  function send(event) {
+  useEffect(() => {
+    if (conversation.current) conversation.current.scrollTop = conversation.current.scrollHeight;
+  }, [messages, loading, error]);
+
+  async function send(event) {
     event.preventDefault();
     const message = draft.trim();
-    if (!message && !attachment) return;
-    setMessages((previous) => [...previous,
-      { text: [message, attachment?.name].filter(Boolean).join('\n'), fromUser: true },
-      { text: assistantReply(message, attachment?.name), fromUser: false },
-    ]);
-    setDraft('');
-    setAttachment(null);
-    input.current.focus();
-    requestAnimationFrame(() => {
-      const chat = conversation.current;
-      if (chat) chat.scrollTop = chat.scrollHeight;
-    });
+    if (!message || loading) return;
+    const history = [...messages, { text: message, fromUser: true }];
+    setMessages(history); setDraft(''); setError(''); setLoading(true);
+    try {
+      const response = await fetch('/api/assistente', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mensagens: history.slice(-50).map(({ text, fromUser }) => ({ role: fromUser ? 'user' : 'assistant', content: text })) }) });
+      if (!response.ok) throw new Error('Não foi possível consultar o assistente. Confira se o backend está configurado e tente novamente.');
+      const data = await response.json();
+      setMessages((previous) => [...previous, { text: data.resposta, fromUser: false, propostas: data.propostas || [] }]);
+    } catch (e) { setError(e.message); }
+    finally { setLoading(false); }
+  }
+
+  async function salvarProposta(messageIndex, proposalIndex, proposta) {
+    if (loading) return;
+    setLoading(true); setError('');
+    try {
+      const response = await fetch(`/api/${proposta.tipo === 'flashcards' ? 'baralhos' : 'questionarios'}`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(proposta.dados),
+      });
+      if (!response.ok) throw new Error('Não foi possível salvar o conteúdo. Confira os dados e tente novamente.');
+      setMessages(previous => previous.map((message, i) => i !== messageIndex ? message : {
+        ...message, propostas: message.propostas.map((item, j) => j === proposalIndex ? { ...item, salvo: true } : item),
+      }));
+    } catch (e) { setError(e.message); }
+    finally { setLoading(false); }
   }
 
   return <aside id="nook-assistant" className={`assistant ${floating ? `assistant-panel ${hidden ? 'assistant-panel-closed' : 'assistant-panel-open'}` : ''}`}
@@ -273,8 +295,23 @@ function Assistant({ hidden, floating, onClose }) {
           }}><Icon aria-hidden="true" />{label}</button>)}
       </div> : null}
       <div role="log" aria-label="Conversa com Bambi" className="messages">
-        {messages.map(({ text, fromUser }, index) =>
-          <p key={index} className={`chat-bubble ${fromUser ? 'user-bubble' : ''}`}>{text}</p>)}
+        {messages.map(({ text, fromUser, propostas }, index) => <React.Fragment key={index}>
+          <p className={`chat-bubble ${fromUser ? 'user-bubble' : ''}`}>{text}</p>
+          {propostas?.map((proposta, proposalIndex) => <div className="chat-bubble assistant-proposta" key={proposalIndex}>
+            <strong>{proposta.tipo === 'flashcards' ? 'Flashcards' : 'Quiz'}: {proposta.dados.titulo}</strong>
+            <p>Matéria: {proposta.dados.materiaNome}</p>
+            {proposta.dados.itens?.map((item, i) => <div key={i}>
+              <p><strong>{i + 1}. {item.pergunta}</strong></p>
+              {proposta.tipo === 'flashcards' ? <p>{item.resposta}</p> : <>
+                {item.alternativas?.map((a, j) => <p key={j}>{a.rotulo}{a.correta ? ' ✓' : ''}</p>)}
+                {item.explicacao ? <p>{item.explicacao}</p> : null}
+              </>}
+            </div>)}
+            {proposta.salvo ? <strong>Salvo no banco</strong> : <button className="mint-button" type="button" disabled={loading} onClick={() => salvarProposta(index, proposalIndex, proposta)}>Confirmar e salvar</button>}
+          </div>)}
+        </React.Fragment>)}
+        {loading ? <p className="chat-bubble">Pensando...</p> : null}
+        {error ? <p role="alert" className="chat-bubble">{error}</p> : null}
       </div>
     </div>
     <form className="composer" onSubmit={send}>
@@ -288,12 +325,11 @@ function Assistant({ hidden, floating, onClose }) {
             setAttachment(event.target.files[0] ?? null);
             event.target.value = '';
           }} />
-        <button className="attach-button" type="button" aria-label="Anexar arquivo" title="Anexar arquivo"
-          onClick={() => fileInput.current.click()}><Paperclip aria-hidden="true" /></button>
+        
         <input ref={input} aria-label="Mensagem para o Bambi" placeholder="Pergunte algo..."
           value={draft} onChange={(event) => setDraft(event.target.value)} />
         <button className="send-button" type="submit" aria-label="Enviar mensagem"
-          disabled={!draft.trim() && !attachment}><Send aria-hidden="true" /></button>
+          disabled={!draft.trim() || loading}><Send aria-hidden="true" /></button>
       </div>
     </form>
   </aside>;
@@ -312,9 +348,10 @@ function SettingsForm({ name, onSave }) {
 }
 
 function StudyDialog({ dialog, view, onNavigate, name, onSaveName, onClose }) {
+  const catalog = useStudyCatalogs();
   let content;
   if (view === 'Conteúdos recentes') {
-    content = <ul className="study-list">{recentEntries().map(([label, , destination]) =>
+    content = <ul className="study-list">{recentEntries(catalog).map(([label, , destination]) =>
       <li key={destination}><button type="button" onClick={() => onNavigate(destination)}>
         <FileText aria-hidden="true" />{label}<ChevronRight aria-hidden="true" />
       </button></li>)}</ul>;
@@ -331,8 +368,8 @@ function StudyDialog({ dialog, view, onNavigate, name, onSaveName, onClose }) {
 }
 
 function App() {
-  const [activities, setSchedule] = useState(getActivities);
-  const [name, setName] = useState(() => readPreference('name', 'Ana'));
+  const [activities, setSchedule] = useState([]);
+  const [name, setName] = useState(() => readPreference('name', ''));
   const [view, setView] = useState('');
   const [route, setRoute] = useState(readStudyRoute);
   const [assistantOpen, setAssistantOpen] = useState(false);
@@ -340,10 +377,14 @@ function App() {
   const dialog = useRef(null);
 
   useEffect(() => {
+    const carregarAtividades = () => api.listar('atividades').then(rows => setSchedule(rows.map(row => ({ id: row.id, title: row.titulo,
+      shortTitle: row.tituloCurto, date: row.data, minutes: row.minutos, subject: row.materia,
+      tone: row.cor, done: row.concluida })))).catch(() => {});
+    carregarAtividades();
     function syncRoute() {
       setRoute(readStudyRoute());
       setAssistantOpen(false);
-      setSchedule(getActivities());
+      carregarAtividades();
       window.scrollTo(0, 0);
       if (window.location.hash === '#plano') {
         requestAnimationFrame(() => document.getElementById('plan-title')?.focus());
@@ -366,10 +407,11 @@ function App() {
     if (!dialog.current.open) dialog.current.showModal();
   }
 
-  function toggleTask(id, done) {
-    const next = activities.map((item) => item.id === id ? { ...item, done } : item);
-    setSchedule(next);
-    setActivities(next);
+  async function toggleTask(id, done) {
+    try {
+      const row = await api.concluir(id, done);
+      setSchedule(previous => previous.map(item => item.id === id ? { ...item, done: row.concluida } : item));
+    } catch { window.alert('Não foi possível atualizar a atividade.'); }
   }
 
   function saveName(value) {

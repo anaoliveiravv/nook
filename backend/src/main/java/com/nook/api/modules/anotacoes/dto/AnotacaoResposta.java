@@ -1,6 +1,5 @@
 package com.nook.api.modules.anotacoes.dto;
 
-import java.time.Instant;
-import java.util.UUID;
+import java.time.LocalDate;
 
-public record AnotacaoResposta(UUID id, UUID materiaId, String titulo, String conteudo, boolean salvo, Instant criadoEm, Instant atualizadoEm) {}
+public record AnotacaoResposta(Long id, Long materiaId, String titulo, String conteudo, boolean salvo, LocalDate criadoEm, LocalDate atualizadoEm) {}

@@ -1,6 +1,5 @@
 package com.nook.api.modules.materias.dto;
 
-import java.time.Instant;
-import java.util.UUID;
+import java.time.LocalDate;
 
-public record MateriaResposta(UUID id, String nome, String descricao, Instant criadoEm, Instant atualizadoEm) {}
+public record MateriaResposta(Long id, String nome, String descricao, LocalDate criadoEm, LocalDate atualizadoEm) {}
