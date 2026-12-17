@@ -13,6 +13,10 @@ import org.springframework.web.client.RestClientResponseException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.web.server.ResponseStatusException;
+import org.springframework.web.multipart.MultipartFile;
+import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.text.PDFTextStripper;
+import java.nio.charset.StandardCharsets;
 
 @RestController
 @RequestMapping("/api/assistente")
@@ -28,6 +32,28 @@ public class AssistenteController {
     }
     public record Mensagem(String role, String content) {}
     public record Pedido(List<Mensagem> mensagens) {}
+    @PostMapping(value = "/documento", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public Map<String, String> lerDocumento(@RequestParam("arquivo") MultipartFile arquivo) {
+        String nome = Optional.ofNullable(arquivo.getOriginalFilename()).orElse("");
+        if (arquivo.isEmpty() || arquivo.getSize() > 5 * 1024 * 1024)
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Envie um arquivo de até 5 MB.");
+        try {
+            String texto;
+            if (nome.toLowerCase(Locale.ROOT).endsWith(".pdf")) {
+                try (var pdf = Loader.loadPDF(arquivo.getBytes())) {
+                    if (pdf.getNumberOfPages() > 100) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "O PDF deve ter no máximo 100 páginas.");
+                    texto = new PDFTextStripper().getText(pdf);
+                }
+            } else if (nome.toLowerCase(Locale.ROOT).endsWith(".txt") || nome.toLowerCase(Locale.ROOT).endsWith(".md")) {
+                texto = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(arquivo.getBytes())).toString();
+            } else throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Envie um PDF, TXT ou Markdown.");
+            texto = texto.trim();
+            if (texto.isEmpty()) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Não encontrei texto no documento. PDFs digitalizados precisam de reconhecimento de texto.");
+            if (texto.length() > 20000) throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "O documento é muito longo. Envie até 20 mil caracteres por vez.");
+            return Map.of("nome", nome, "texto", texto);
+        } catch (ResponseStatusException e) { throw e; }
+        catch (Exception e) { throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Não foi possível ler o documento. Confira se ele não está protegido."); }
+    }
     @PostMapping
     public Map<String, Object> conversar(@RequestBody Pedido pedido) {
         if (chave.isBlank()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "Configure GROQ_API_KEY no backend.");
@@ -36,7 +62,7 @@ public class AssistenteController {
         List<Object> mensagens = new ArrayList<>();
         mensagens.add(Map.of("role", "system", "content", "Você é Bambi, assistente de estudos do Nook. Responda em português, explique conteúdos e crie exemplos, flashcards e quizzes. Consulte as ferramentas quando perguntarem sobre conteúdos cadastrados. Quando pedirem para criar flashcards ou quiz, use a ferramenta correspondente para preparar uma proposta estruturada. O usuário precisa confirmar antes de salvar. Nunca diga que já salvou."));
         for (Mensagem m : pedido.mensagens()) {
-            if (!("user".equals(m.role()) || "assistant".equals(m.role())) || m.content() == null || m.content().length() > 10000)
+            if (!("user".equals(m.role()) || "assistant".equals(m.role())) || m.content() == null || m.content().length() > 24000)
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Mensagem inválida.");
             mensagens.add(Map.of("role", m.role(), "content", m.content()));
         }

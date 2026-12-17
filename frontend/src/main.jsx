@@ -232,12 +232,21 @@ function Assistant({ hidden, floating, onClose }) {
   async function send(event) {
     event.preventDefault();
     const message = draft.trim();
-    if (!message || loading) return;
-    const history = [...messages, { text: message, fromUser: true }];
-    setMessages(history); setDraft(''); setError(''); setLoading(true);
+    if ((!message && !attachment) || loading) return;
+    setError(''); setLoading(true);
     try {
+      let documentText = '';
+      if (attachment) {
+        const form = new FormData(); form.append('arquivo', attachment);
+        const upload = await fetch('/api/assistente/documento', { method: 'POST', body: form });
+        if (!upload.ok) throw new Error('Não consegui ler o arquivo. Use PDF com texto, TXT ou Markdown de até 5 MB e 20 mil caracteres.');
+        const doc = await upload.json();
+        documentText = `\n\nDocumento anexado (${doc.nome}):\n${doc.texto}`;
+      }
+      const history = [...messages, { text: message || 'Leia este documento.', fromUser: true, documento: documentText, arquivo: attachment?.name }];
+      setMessages(history); setDraft(''); setAttachment(null);
       const response = await fetch('/api/assistente', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ mensagens: history.slice(-50).map(({ text, fromUser }) => ({ role: fromUser ? 'user' : 'assistant', content: text })) }) });
+        body: JSON.stringify({ mensagens: history.slice(-50).map(({ text, fromUser, documento }) => ({ role: fromUser ? 'user' : 'assistant', content: text + (documento || '') })) }) });
       if (!response.ok) throw new Error('Não foi possível consultar o assistente. Confira se o backend está configurado e tente novamente.');
       const data = await response.json();
       setMessages((previous) => [...previous, { text: data.resposta, fromUser: false, propostas: data.propostas || [] }]);
@@ -295,8 +304,8 @@ function Assistant({ hidden, floating, onClose }) {
           }}><Icon aria-hidden="true" />{label}</button>)}
       </div> : null}
       <div role="log" aria-label="Conversa com Bambi" className="messages">
-        {messages.map(({ text, fromUser, propostas }, index) => <React.Fragment key={index}>
-          <p className={`chat-bubble ${fromUser ? 'user-bubble' : ''}`}>{text}</p>
+        {messages.map(({ text, fromUser, propostas, arquivo }, index) => <React.Fragment key={index}>
+          <p className={`chat-bubble ${fromUser ? 'user-bubble' : ''}`}>{text}{arquivo ? <><br />📎 {arquivo}</> : null}</p>
           {propostas?.map((proposta, proposalIndex) => <div className="chat-bubble assistant-proposta" key={proposalIndex}>
             <strong>{proposta.tipo === 'flashcards' ? 'Flashcards' : 'Quiz'}: {proposta.dados.titulo}</strong>
             <p>Matéria: {proposta.dados.materiaNome}</p>
@@ -320,16 +329,16 @@ function Assistant({ hidden, floating, onClose }) {
         <button type="button" aria-label="Remover anexo" onClick={() => setAttachment(null)}><X aria-hidden="true" /></button>
       </div> : null}
       <div className="composer-field">
-        <input className="file-input" type="file" ref={fileInput} tabIndex={-1}
+        <input className="file-input" type="file" ref={fileInput} tabIndex={-1} accept=".pdf,.txt,.md"
           onChange={(event) => {
             setAttachment(event.target.files[0] ?? null);
             event.target.value = '';
           }} />
-        
+        <button className="attach-button" type="button" aria-label="Anexar documento" title="Anexar PDF, TXT ou Markdown" disabled={loading} onClick={() => fileInput.current.click()}><Paperclip aria-hidden="true" /></button>
         <input ref={input} aria-label="Mensagem para o Bambi" placeholder="Pergunte algo..."
           value={draft} onChange={(event) => setDraft(event.target.value)} />
         <button className="send-button" type="submit" aria-label="Enviar mensagem"
-          disabled={!draft.trim() || loading}><Send aria-hidden="true" /></button>
+          disabled={(!draft.trim() && !attachment) || loading}><Send aria-hidden="true" /></button>
       </div>
     </form>
   </aside>;
